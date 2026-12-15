@@ -1,0 +1,45 @@
+name: validate scenarios
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KUBESEEK_VERSION: "1.1.0"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download and verify scenario-engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="kubeseek_${KUBESEEK_VERSION}_linux_amd64.tar.gz"
+          base="https://github.com/kubeseek-project/kubeseek/releases/download/v${KUBESEEK_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base/$archive"
+          curl --fail --location --silent --show-error --output checksums.txt "$base/checksums.txt"
+          grep "  $archive$" checksums.txt | sha256sum --check --strict
+          tar -xzf "$archive"
+          echo "$PWD/kubeseek_${KUBESEEK_VERSION}_linux_amd64" >> "$GITHUB_PATH"
+      - name: Validate scenario registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          scenario-engine catalog --scenarios ./scenarios > catalog.json
+          if ! jq -e '(.registration | length) == 0' catalog.json >/dev/null; then
+            jq '.registration' catalog.json
+            exit 1
+          fi
+          jq '{custom_scenarios: [.definitions[] | select(.namespace != "builtin") | .definition_ref], counts}' catalog.json
